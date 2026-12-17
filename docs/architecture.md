@@ -18,13 +18,12 @@ a work directory. `cli.ts review` runs all six in one process for local use.
 ```
 <work>/plan.json
 <work>/prs/<owner>__<repo>/<number>/
-  prompt.md      rendered prompt (prompts/review.md + values)
+  prompt.md      rendered prompt (prompts/review.md + values, with prompt.extraGuidance inlined)
   meta.json      PR metadata, changed files (with included/excluded flags), guidance list
   files.json     every changed file with its patch; used by `post` to validate lines
   diff.patch     diff of the files the agent reviews (after ignore globs and limits)
   focus.patch    incremental runs only: changes since the last reviewed commit
   src/           PR head checkout (no .git), when context.checkout is true
-  guidance/      extra guidance files from the runner repo
   style/         examples.md: the reviewer's past review comments, for voice (optional)
   out/           step outputs (see table above), issue.md in local runs
 ```

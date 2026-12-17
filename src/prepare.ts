@@ -2,9 +2,9 @@
 // The agent later runs with that directory as its working directory and cannot read outside it.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { type Config, resolveFromConfig } from "./config.ts";
+import type { Config } from "./config.ts";
 import { diffLineCount, matchesAny, renderDiff } from "./diff.ts";
 import {
   compare,
@@ -16,7 +16,14 @@ import {
   type StyleExample,
 } from "./github.ts";
 import { describeError, log } from "./log.ts";
-import { findRepoGuidance, renderPrompt } from "./prompt.ts";
+import {
+  checkTemplate,
+  findRepoGuidance,
+  loadRunnerGuidance,
+  loadTemplate,
+  renderPrompt,
+  type RunnerGuidance,
+} from "./prompt.ts";
 import { pickStyleExamples, renderStyleExamples } from "./style.ts";
 import type { FileContext, FileInfo, PlanEntry, PrMeta } from "./types.ts";
 import { readJson, type Workspace, writeJson, writeText } from "./workspace.ts";
@@ -72,6 +79,10 @@ function checkout(repo: string, sha: string, dest: string): void {
 
 export async function runPrepare(config: Config, ws: Workspace): Promise<void> {
   const plan = ws.readPlan();
+  // Config problems affect every PR: fail the step before doing any work.
+  const template = loadTemplate(config);
+  const runnerGuidance = loadRunnerGuidance(config);
+  checkTemplate(template, runnerGuidance);
   const gh = createGitHub(resolveToken(["REVIEWER_TOKEN", "GH_TOKEN"]));
   const stylePools: StyleExample[][] = [];
   if (config.review.styleFromHistory && plan.entries.length) {
@@ -89,7 +100,7 @@ export async function runPrepare(config: Config, ws: Workspace): Promise<void> {
   let prepared = 0;
   for (const entry of plan.entries) {
     try {
-      await preparePr(config, ws, gh, entry, stylePools);
+      await preparePr(config, ws, gh, entry, stylePools, { template, runnerGuidance });
       prepared += 1;
     } catch (err) {
       log.warn(`${entry.repo}#${entry.number}: prepare failed (${describeError(err)})`);
@@ -108,6 +119,7 @@ async function preparePr(
   gh: ReturnType<typeof createGitHub>,
   entry: PlanEntry,
   stylePools: StyleExample[][],
+  prompt: { template: string; runnerGuidance: RunnerGuidance[] },
 ): Promise<void> {
   const dir = ws.dir(entry);
   rmSync(dir, { recursive: true, force: true });
@@ -141,19 +153,12 @@ async function preparePr(
     }
   }
 
-  const guidance: string[] = checkedOut
+  const guidance = checkedOut
     ? findRepoGuidance(
         ws.file(entry, "src"),
         files.map((f) => f.path),
       ).map((g) => `src/${g}`)
     : [];
-  if (config.prompt.extraGuidance.length)
-    mkdirSync(ws.file(entry, "guidance"), { recursive: true });
-  for (const extra of config.prompt.extraGuidance) {
-    const target = path.join("guidance", path.basename(extra));
-    copyFileSync(resolveFromConfig(config, extra), ws.file(entry, target));
-    guidance.push(target);
-  }
 
   const examples = pickStyleExamples(stylePools, entry, config.review.styleExampleCount);
   if (examples.length) {
@@ -181,7 +186,10 @@ async function preparePr(
     styleExamples: examples.length,
   };
   writeJson(ws.file(entry, "meta.json"), meta);
-  writeText(ws.file(entry, "prompt.md"), renderPrompt(meta, config, dir));
+  writeText(
+    ws.file(entry, "prompt.md"),
+    renderPrompt(prompt.template, meta, config, dir, prompt.runnerGuidance),
+  );
 }
 
 export function readMeta(ws: Workspace, entry: PlanEntry): PrMeta {

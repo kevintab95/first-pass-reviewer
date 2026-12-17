@@ -4,7 +4,6 @@
 //   <work>/prs/<owner>__<repo>/<number>/
 //     prompt.md  meta.json  files.json  diff.patch  focus.patch?
 //     src/        checkout of the PR head (when context.checkout)
-//     guidance/   runner-provided guidance files
 //     out/        findings.json | agent-error.json, partition.json, post.json, issue.md
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

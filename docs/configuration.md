@@ -30,7 +30,7 @@ agent:
 
 prompt:
   template: prompts/custom.md # optional; defaults to prompts/review.md in first-pass-reviewer
-  extraGuidance: [guidance/project.md] # files copied into guidance/ for the agent
+  extraGuidance: [guidance/project.md] # inlined into the prompt (64 KiB total at most)
 
 context:
   checkout: true # check out the PR head so the agent can read surrounding code
@@ -69,7 +69,11 @@ assigned to you but have no pending review request for you.
 1. The reviewed repo's `AGENTS.md` files: at the root and in every ancestor directory of a
    changed file. Where a directory has no `AGENTS.md`, its `CLAUDE.md` is used instead.
 2. `CONTRIBUTING.md` (or `.github/CONTRIBUTING.md`).
-3. Your `prompt.extraGuidance` files.
+3. Your `prompt.extraGuidance` files. Their contents are inlined into the prompt as your
+   instructions, so the agent always sees them. Repository guidance (1 and 2) is only
+   listed by path, because the PR can change it. A missing file, more than 64 KiB in total,
+   or a custom template without `{{runnerGuidance}}` stops the `prepare` step before any
+   PR is reviewed.
 4. With `review.styleFromHistory`, up to `review.styleExampleCount` recent top-level review
    comments (up to 3 years back, from GitHub's contributions API) by you and by anyone in
    `review.styleReviewers`, taking turns with yours first, written to `style/examples.md`. Comments on the PR under review are never included. They are
@@ -79,9 +83,10 @@ assigned to you but have no pending review request for you.
 
 Copy `prompts/review.md` and point `prompt.template` at it. Available placeholders:
 `{{repo}}`, `{{number}}`, `{{title}}`, `{{author}}`, `{{baseRef}}`, `{{headSha}}`,
-`{{mode}}`, `{{scope}}`, `{{guidance}}`, `{{fileCount}}`, `{{includedCount}}`,
+`{{mode}}`, `{{scope}}`, `{{guidance}}`, `{{runnerGuidance}}`, `{{fileCount}}`, `{{includedCount}}`,
 `{{excludedNote}}`, `{{sourceNote}}`, `{{maxComments}}`, `{{reviewer}}`, `{{styleNote}}`,
-`{{postSeverities}}`. The output must still match the
+`{{postSeverities}}`. `{{runnerGuidance}}` is required when `prompt.extraGuidance` is set.
+The output must still match the
 findings schema.
 
 ## Workflow inputs (`review.yml`)
