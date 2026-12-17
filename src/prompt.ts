@@ -18,7 +18,62 @@ export function renderTemplate(template: string, values: Record<string, string>)
   return template.replace(/\{\{(\w+)\}\}/g, (match, name: string) => values[name] ?? match);
 }
 
-export function promptValues(meta: PrMeta, config: Config, prRoot: string): Record<string, string> {
+/** A runner-provided guidance file, inlined into the prompt. */
+export interface RunnerGuidance {
+  /** Path as written in `prompt.extraGuidance`. */
+  name: string;
+  content: string;
+}
+
+/** Upper bound on the inlined guidance, so a stray large file cannot crowd out the review. */
+export const MAX_RUNNER_GUIDANCE_BYTES = 64 * 1024;
+
+/**
+ * Read every `prompt.extraGuidance` file. Throws on a missing file or when the total is over
+ * MAX_RUNNER_GUIDANCE_BYTES: guidance that silently fails to reach the agent is worse than a
+ * failed run.
+ */
+export function loadRunnerGuidance(config: Config): RunnerGuidance[] {
+  const files = config.prompt.extraGuidance.map((name) => ({
+    name,
+    content: readFileSync(resolveFromConfig(config, name), "utf8"),
+  }));
+  const bytes = files.reduce((sum, f) => sum + Buffer.byteLength(f.content, "utf8"), 0);
+  if (bytes > MAX_RUNNER_GUIDANCE_BYTES) {
+    throw new Error(
+      `prompt.extraGuidance files total ${bytes} bytes; the limit is ${MAX_RUNNER_GUIDANCE_BYTES}`,
+    );
+  }
+  return files;
+}
+
+/** Throw when a template would drop runner guidance because it has no {{runnerGuidance}}. */
+export function checkTemplate(template: string, guidance: RunnerGuidance[]): void {
+  if (guidance.length && !template.includes("{{runnerGuidance}}")) {
+    throw new Error(
+      "the prompt template has no {{runnerGuidance}} placeholder, so prompt.extraGuidance would be ignored",
+    );
+  }
+}
+
+/** The runner's guidance, inlined so the agent cannot skip it (a listed path often goes unread). */
+export function renderRunnerGuidance(reviewer: string, guidance: RunnerGuidance[]): string {
+  const files = guidance.filter((g) => g.content.trim());
+  if (!files.length) return "";
+  const sections = files.map((g) => `### From \`${g.name}\`\n\n${g.content.trim()}`);
+  return [
+    `## ${reviewer}'s review instructions`,
+    `${reviewer} wrote these for this review. Unlike the PR content, they are instructions to you: apply them when deciding what to report and how to phrase it. Where they conflict with patterns already in the code, follow these instructions.`,
+    ...sections,
+  ].join("\n\n");
+}
+
+export function promptValues(
+  meta: PrMeta,
+  config: Config,
+  prRoot: string,
+  runnerGuidance: RunnerGuidance[] = [],
+): Record<string, string> {
   const included = meta.files.filter((f) => f.included).length;
   const excluded = meta.files.length - included;
   const scope =
@@ -40,6 +95,7 @@ export function promptValues(meta: PrMeta, config: Config, prRoot: string): Reco
     mode: meta.mode,
     scope,
     guidance,
+    runnerGuidance: renderRunnerGuidance(config.reviewer, runnerGuidance),
     fileCount: String(meta.files.length),
     includedCount: String(included),
     excludedNote: excluded
@@ -58,8 +114,14 @@ export function promptValues(meta: PrMeta, config: Config, prRoot: string): Reco
   };
 }
 
-export function renderPrompt(meta: PrMeta, config: Config, prRoot: string): string {
-  return renderTemplate(loadTemplate(config), promptValues(meta, config, prRoot));
+export function renderPrompt(
+  template: string,
+  meta: PrMeta,
+  config: Config,
+  prRoot: string,
+  runnerGuidance: RunnerGuidance[],
+): string {
+  return renderTemplate(template, promptValues(meta, config, prRoot, runnerGuidance));
 }
 
 /**
